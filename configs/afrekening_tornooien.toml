@@ -6,8 +6,12 @@
 # Reeksen met prijs 0 in de CSV worden als gratis beschouwd en genegeerd.
 
 season       = 26
+# Stap 1: true / false. Later verzenden: maak_facturen=false, send_mails=true.
+maak_facturen = true
 send_mails   = false
 provincie    = "A"
+# input_file = "bestaande_afrekening/Afrekening_Tornooien_Totaal.xlsx"
+# Bij input_file zijn boetes al inbegrepen. Gebruik een andere folder_out.
 
 file_boetes    = "Forfaits.xlsx"
 lege_factuur   = "LegeFactuur.docx"
@@ -37,6 +41,16 @@ clubs_direct = [
     "A135", "A136", "A139", "A141", "A147", "A182", "A186", "A211", "A212",
 ]
 
+# Optionele gegevens voor de Wordfacturen. Hoofding/logo komen uit lege_factuur.
+[factuur]
+periode = "2025–2026 • voorjaar"
+begunstigde = "Provinciaal Comité Antwerpen"
+iban = "BE71 0017 0026 1769"
+bic = "GEBABEBB"
+contact_betalingen = "penningmeester@tafeltennisantwerpen.be"
+contact_deelnames = "secretariaat@tafeltennisantwerpen.be"
+ondertekening = "Vriendelijke groeten,\nPenningmeester PCA\nPeter De Heel"
+
 [mail]
 uitzenddatum = "2026/04/05"
 vervaldatum  = "2026/04/25"
@@ -45,6 +59,8 @@ mail_individueel = """
 Beste tafeltennisser,
 
 Bij deze nodigen we je uit om de inschrijvingsgelden en boetes voor provinciale, Vlaamse en Belgische tornooien in de voorbije maanden te betalen. De betaling dient te gebeuren op het rekeningnummer BE71 0017 0026 1769 van het Provinciaal Comité Antwerpen, met vermelding van de naam van de betreffende speler, en dit voor 25 april 2026. Alvast hartelijk dank!
+
+De volledige afrekening vind je in de bijgevoegde PDF-factuur.
 
 Het verschuldigde bedrag voor SPELER bedraagt TOTAAL EUR, waarvan INSCHRIJVINGSGELDEN EUR aan inschrijvingsgelden (voor de volgende tornooien: TORNOOIEN), en BOETES EUR aan extra kosten (REDENBOETE).
 
@@ -60,7 +76,7 @@ secretariaat@tafeltennisantwerpen.be
 mail_clubs = """
 Beste penningmeester en secretaris,
 
-In bijlage vinden jullie een factuur met de inschrijvingsgelden, boetes en maaltijdkosten voor recente provinciale, Vlaamse en Belgische toernooien. Ze bevat tevens een Excel bestand met een overzicht van alle toernooien waaraan de betrokken spelers hebben deelgenomen, voor het geval jullie deze details nodig hebben om de bedragen eventueel terug te vorderen van de spelers.
+In bijlage vinden jullie een factuur met de inschrijvingsgelden, boetes en maaltijdkosten voor recente provinciale, Vlaamse en Belgische toernooien. De volledige uitsplitsing per speler en toernooi staat in de PDF-factuur, met een duidelijk totaal per speler om de bedragen eventueel terug te vorderen.
 
 Wij verzoeken jullie vriendelijk om de factuur van jullie club zo spoedig mogelijk te betalen aan de provincie. Betaling kan gebeuren op het rekeningnummer BE71 0017 0026 1769 van het PCA, graag met vermelding van de naam van de club. De deadline voor betaling is 25 april 2026.
 

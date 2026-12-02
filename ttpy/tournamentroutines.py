@@ -9,7 +9,7 @@ Functies:
     GetTournamentEntries()    – Haal inschrijvingen op voor een lijst tornooien.
     AddFines()                – Voeg boetes (niet-deelname) toe aan de inschrijvingslijst.
     PrintTotals()             – Druk totalen af en sla detail op als Excel.
-    TournamentsSaveAndMail()  – Sla Excel- en Word-facturen op en verstuur e-mails.
+    TournamentsSaveAndMail()  – Maak Word- en PDF-facturen en verstuur optioneel e-mails.
     Inschrijving()            – Schrijf een speler in via lidnummer.
     InschrijvingNaam()        – Schrijf een speler in via naam.
 
@@ -29,8 +29,7 @@ from zeep.wsse.username import UsernameToken
 import pandas as pd
 import requests
 from ttpy import mailroutines
-from ttpy.generalroutines import Replace, AddTable, SaveExcel
-from docx import Document
+from ttpy.generalroutines import SaveExcel
 
 
 WSDL = 'http://api.vttl.be/0.7/?wsdl'
@@ -631,147 +630,181 @@ def PrintTotals(final, all_registrations, uitvoer_detail_totaal, column_suppleme
 
 
 
-def TournamentsSaveAndMail(final, clubs_direct, default_items, uitvoer_detail_club, uitvoer_detail_individueel, lege_factuur, tornooien, startnummer_factuur=0, formaat_factuur='A-2023/', column_supplement='Supplement', column_reason_supplement='Reden Supplement', functies=['secretaris', 'voorzitter', 'penningmeester'], send_mails=False, mail_test=True):
-    """Sla tornooisaldi op als Excel en Word-facturen en verstuur e-mails.
+def TournamentsSaveAndMail(final, clubs_direct, default_items, uitvoer_detail_club, uitvoer_detail_individueel, lege_factuur, tornooien, startnummer_factuur=0, formaat_factuur='A-2023/', column_supplement='Supplement', column_reason_supplement='Reden Supplement', functies=['secretaris', 'voorzitter', 'penningmeester'], send_mails=False, mail_test=True, *, voorbeeld=False, selectie=None):
+    """Maak Word- en PDF-facturen, interne overzichten en optioneel mails.
 
-    Verwerkt twee groepen clubs afzonderlijk:
+    Factuurnummers volgen eerst aanwezige clubs in clubs_direct en daarna
+    individuele spelers op achternaam, voornaam en lidnummer. Elke ontvanger krijgt
+    een PDF met alle deelnames, extra kosten en totalen en een lokale Wordversie. Excelbestanden
+    zijn interne overzichten; ze worden niet als bijlage verstuurd.
 
-    1. **Individuele spelers** (clubs die niet rechtstreeks betalen): per speler
-       wordt een e-mail samengesteld met het persoonlijke saldo.  De gegevens
-       worden opgeslagen in ``uitvoer_detail_individueel``.
+    Met send_mails=False worden ook geen mailadressen opgehaald.
+    voorbeeld=True markeert documenten en verbiedt mailen. selectie bevat
+    eventueel sleutels als club:A008 of speler:524450; deze selectie wordt
+    pas na de volledige nummerplanning toegepast en mag alleen bij voorbeelden.
 
-    2. **Directe club-afrekening**: voor clubs in ``clubs_direct`` worden een
-       gezamenlijk Excel-bestand (``uitvoer_detail_club``) en een Word-factuur
-       per club aangemaakt.  Bij ``send_mails=True`` worden factuur + Excel als
-       bijlage gemaild.
-
-    Args:
-        final (pandas.DataFrame): Geaggregeerd inschrijvings-DataFrame inclusief
-            kolommen ``Totaal``, ``Inschrijvingsgeld``, ``Supplement``.
-        clubs_direct (list[str]): Lijst van clubcodes die rechtstreeks per club
-            betalen.
-        default_items (dict): Woordenboek met tekstsjablonen en vervangwaarden
-            voor de Word-factuur en e-mailberichten.  Verwachte sleutels:
-            ``'Mailindividueel'``, ``'MailClubs'``, en vervangingssleutels als
-            ``'DATUM'``, ``'REKENING'``, etc.
-        uitvoer_detail_club (str): Pad naar het Excel-bestand voor de
-            club-afrekening.
-        uitvoer_detail_individueel (str): Pad naar het Excel-bestand voor de
-            individuele afrekening.
-        lege_factuur (str): Pad naar het lege Word-sjabloon voor de factuur.
-        tornooien (list[str]): Lijst van tornooinamen (voor vermelding in de
-            factuur).
-        startnummer_factuur (int, optional): Startnummer voor factuurnummering.
-            Standaard ``0``.
-        formaat_factuur (str, optional): Prefix voor het factuurnummer.
-            Standaard ``'A-2023/'``.
-        column_supplement (str, optional): Kolomnaam voor supplementen.
-            Standaard ``'Supplement'``.
-        column_reason_supplement (str, optional): Kolomnaam voor de reden van
-            het supplement.  Standaard ``'Reden Supplement'``.
-        functies (list[str], optional): Clubfuncties voor mailadressen.
-            Standaard ``['secretaris', 'voorzitter', 'penningmeester']``.
-        send_mails (bool, optional): Indien ``True`` worden e-mails verstuurd.
-            Standaard ``False``.
-        mail_test (bool, optional): Indien ``True`` worden mails in testmodus
-            verzonden (zie ``send_emails``).  Standaard ``True``.
+    Retourneert het facturenoverzicht met de werkelijk aangemaakte documenten.
+    De bestaande positionele argumenten blijven ondersteund.
     """
-    
-    
-    # selectie clubs die niet rechtsteeks betalen
-    #############################################
-    print('\nAfrekening per speler')
-    selectie_betalen=final[~final.Club.isin(clubs_direct)]
-    if len(selectie_betalen)>0:
-        # mailadressen
-        mailadressen=mailroutines.GetMailinglijst_Lidnummer(selectie_betalen[['Lidnummer']],functies=functies)
+    from pathlib import Path
+    from ttpy.tournament_invoices import (
+        generate_invoices, normalise_balances, money, player_name,
+    )
 
-        # opslaan lijst in Excel
-        df=selectie_betalen.sort_values('Naam')[['Lidnummer', 'Naam','Voornaam','Club', 'Totaal','Inschrijvingsgeld', column_supplement,
-            'Tornooi',column_reason_supplement]].rename(columns={'Totaal':'Totaal (euro)'})
-        
-        
-        start_mail_send=df.merge(mailadressen)
-        SaveExcel(start_mail_send,uitvoer_detail_individueel,'Saldo')
+    if voorbeeld and send_mails:
+        raise ValueError("Voorbeeldfacturen mogen nooit gemaild worden.")
+    final = normalise_balances(final, column_supplement, column_reason_supplement)
+    invoices = generate_invoices(
+        final, clubs_direct, default_items, lege_factuur,
+        Path(uitvoer_detail_club).parent,
+        startnummer_factuur, formaat_factuur, column_supplement,
+        column_reason_supplement, example=voorbeeld, selection=selectie)
+    overview = pd.DataFrame([
+        {"Factuurnummer": invoice.number, "Type": invoice.kind,
+         "Club": invoice.rows.iloc[0]["Club"],
+         "Lidnummer": int(invoice.key) if invoice.kind == "speler" else None,
+         "Ontvanger": invoice.key if invoice.kind == "club" else player_name(invoice.rows.iloc[0]),
+         "Totaal": float(invoice.total), "Bestand": str(invoice.pdf_path), "Voorbeeld": voorbeeld}
+        for invoice in invoices
+    ], columns=["Factuurnummer", "Type", "Club", "Lidnummer", "Ontvanger", "Totaal", "Bestand", "Voorbeeld"])
+    Path(uitvoer_detail_club).parent.mkdir(parents=True, exist_ok=True)
+    Path(uitvoer_detail_individueel).parent.mkdir(parents=True, exist_ok=True)
+    columns = ["Lidnummer", "Naam", "Voornaam", "Club", "Totaal",
+               "Inschrijvingsgeld", column_supplement, "Tornooi",
+               column_reason_supplement, "Factuurnummer", "Bestand"]
+    groups = {}
+    for kind, filename in [("club", uitvoer_detail_club),
+                           ("speler", uitvoer_detail_individueel)]:
+        frames = [invoice.rows.assign(Factuurnummer=invoice.number,
+                                       Bestand=str(invoice.pdf_path))
+                  for invoice in invoices if invoice.kind == kind]
+        data = pd.concat(frames, ignore_index=True)[columns] if frames else pd.DataFrame(columns=columns)
+        groups[kind] = data
+        export = data.rename(columns={"Totaal": "Totaal (euro)"})
+        if export.empty:
+            export.to_excel(filename, sheet_name="Saldo", index=False)
+        else:
+            SaveExcel(export, filename, "Saldo")
+    with pd.ExcelWriter(uitvoer_detail_club, mode="a", engine="openpyxl") as writer:
+        overview[overview["Type"] == "club"].to_excel(writer, sheet_name="Totalen", index=False)
+    overview_path = str(Path(uitvoer_detail_club).parent / "Facturenoverzicht.xlsx")
+    if overview.empty:
+        overview.to_excel(overview_path, sheet_name="Facturen", index=False)
+    else:
+        SaveExcel(overview, overview_path, "Facturen")
+    print(f"Facturen aangemaakt: {len(invoices)}. Mails: {'aan' if send_mails else 'uit'}.")
+    if not send_mails:
+        return overview
 
-        # vervang een aantal trefwoorden in mail_in
-        mail_in=default_items['Mailindividueel']
-        start_mail_send.rename(columns={'Email':'receiver'},inplace=True)
-        start_mail_send['subject']='Inschrijvingsgeld tornooien tafeltennis '+start_mail_send['Voornaam']+' '+start_mail_send['Naam']
-        start_mail_send[column_reason_supplement] = start_mail_send[column_reason_supplement].apply(lambda x: f'({x})' if pd.notnull(x) else '')
-        start_mail_send[column_supplement] = start_mail_send[column_supplement].fillna(0)
-        start_mail_send['message']=start_mail_send.apply(lambda row: mail_in.replace('TOTAAL',str(row['Totaal (euro)'])).replace('INSCHRIJVINGSGELDEN',str(row['Inschrijvingsgeld'])).replace('TORNOOIEN',row['Tornooi']).replace('BOETES',str(row[column_supplement])).replace('REDENBOETE',row[column_reason_supplement]).replace('SPELER',row['Voornaam']+' '+row[ 'Naam']),axis=1)
+    return SendTournamentInvoices(
+        Path(uitvoer_detail_club).parent, default_items, functies=functies,
+        mail_test=mail_test, column_supplement=column_supplement,
+        column_reason_supplement=column_reason_supplement,
+        uitvoer_detail_club=uitvoer_detail_club,
+        uitvoer_detail_individueel=uitvoer_detail_individueel)
 
-        # stuur mails uit
-        if send_mails:
+def SendTournamentInvoices(folder_out, default_items, functies=('secretaris', 'penningmeester'),
+                           mail_test=True, column_supplement='Supplement',
+                           column_reason_supplement='Reden Supplement',
+                           uitvoer_detail_club=None, uitvoer_detail_individueel=None):
+    """Verstuur uitsluitend eerder gemaakte PDF-facturen; geen download of nummering."""
+    from pathlib import Path
+    from pypdf import PdfReader
+    from ttpy.tournament_invoices import amount, money, normalise_balances, player_name
 
-            mailroutines.send_emails(start_mail_send,smtp_server='mail.tafeltennisantwerpen.be',smtp_port=587,test_mode=mail_test)
-
-    # verwerking clubs die rechtsteeks betalen
-    #############################################
-    print('\nAfrekening per club, direct betaling')
-    selectie_betalen_club=final[final.Club.isin(clubs_direct)]
-
-    # mailadressen
-    mailclubs,club_details=mailroutines.GetMailClubs(selectie_betalen_club.Club.unique(),functies=functies)
-    print(mailclubs)
-    
-    # opslaan in lijst met excel
-    df=selectie_betalen_club.sort_values(['Club','Naam'])[['Lidnummer', 'Naam','Voornaam','Club', 'Totaal','Inschrijvingsgeld', column_supplement,
-          'Tornooi',column_reason_supplement]]
-    SaveExcel(df,uitvoer_detail_club,'Saldo') 
-    
-    # add totals
-    with pd.ExcelWriter(uitvoer_detail_club, mode='a', engine='openpyxl') as writer:
-        selectie_betalen_club.groupby('Club').sum()['Totaal'].to_excel(writer,sheet_name='Totalen')
-
-    
-    # make word files
-    data=selectie_betalen_club.copy()
-    cnt=0
-    dfs=[]
-    docs=dict()
-    for clubnummer in clubs_direct:
-        doc = Document(lege_factuur)
-        sel=data[data.Club==clubnummer]
-        
-        if len(sel)>0:
-            # prices for clubs
-            totaal=sel['Totaal'].sum()
-            
-            # add to replace
-            replace=default_items.copy()
-            replace['CLUBNUMMER']=clubnummer
-            replace['LIJST']=', '.join(tornooien)
-            replace['TOTAAL']=str(totaal)
-            
-            factuurnummer=formaat_factuur+str(startnummer_factuur+cnt).zfill(3)
-            replace['NUMMER']=factuurnummer
-
-            
-            # make string replacements
-            doc=Replace(replace,doc)
-            
-            # add table
-            tmp=sel[['Naam','Voornaam','Totaal','Inschrijvingsgeld',column_supplement,column_reason_supplement]].fillna('').sort_values('Naam')
-            doc=AddTable('TABEL',tmp,doc)
-
-            docs[clubnummer]=os.path.dirname(uitvoer_detail_club)+'/'+clubnummer+'_'+str(startnummer_factuur+cnt)+'.docx'
-            doc.save(docs[clubnummer])
-            
-            cnt=cnt+1
-
-            # save table            
-            SaveExcel(sel[['Naam','Voornaam','Totaal','Inschrijvingsgeld',column_supplement,column_reason_supplement,'Tornooi']],docs[clubnummer].replace('docx','xlsx'),'Saldo')
-
-    
-    # send emails
-    if send_mails:
-        club_details['subject']='Inschrijvingsgeld tornooien tafeltennis '+club_details.index
-        club_details['message']=default_items['MailClubs']
-        club_details['receiver']=club_details['Email']
-        club_details['attachment']=[docs[w]+','+docs[w].replace('docx','xlsx') for w in club_details.index]
-        mailroutines.send_emails(club_details,smtp_server='mail.tafeltennisantwerpen.be',smtp_port=587,test_mode=mail_test)
+    folder = Path(folder_out)
+    manifest = folder / "Facturenoverzicht.xlsx"
+    overview = pd.read_excel(manifest, sheet_name="Facturen")
+    required = {"Factuurnummer", "Type", "Club", "Lidnummer", "Ontvanger",
+                "Totaal", "Bestand", "Voorbeeld"}
+    if not required.issubset(overview.columns):
+        raise ValueError("Geen geldig facturenoverzicht; maak eerst de facturen.")
+    if not overview["Voorbeeld"].isin([False, 0]).all():
+        raise ValueError("Voorbeeldfacturen mogen nooit gemaild worden.")
+    if overview["Factuurnummer"].isna().any() or overview["Factuurnummer"].duplicated().any():
+        raise ValueError("Factuurnummers ontbreken of komen dubbel voor.")
+    if not overview["Type"].isin(["club", "speler"]).all():
+        raise ValueError("Onbekend factuurtype in facturenoverzicht.")
+    groups = {}
+    for kind, filename in [
+        ("club", uitvoer_detail_club or folder / "Afrekening_Tornooien_Clubs.xlsx"),
+        ("speler", uitvoer_detail_individueel or folder / "Afrekening_Tornooien_Individueel.xlsx"),
+    ]:
+        data = normalise_balances(pd.read_excel(filename, sheet_name="Saldo"),
+                                  column_supplement, column_reason_supplement)
+        if not {"Factuurnummer", "Bestand"}.issubset(data.columns):
+            raise ValueError("Factuurnummers ontbreken in de opgeslagen afrekening.")
+        expected = overview.loc[overview["Type"] == kind, "Factuurnummer"]
+        if set(data["Factuurnummer"]) != set(expected):
+            raise ValueError("Facturenoverzicht en opgeslagen afrekening verschillen.")
+        groups[kind] = data
+    # Verify the entire saved run before any address lookup or mail transmission.
+    for _, invoice in overview.iterrows():
+        data = groups[invoice["Type"]]
+        rows = data[data["Factuurnummer"] == invoice["Factuurnummer"]]
+        pdf = Path(str(invoice["Bestand"]))
+        if not pdf.is_absolute():
+            raise ValueError("Het facturenoverzicht moet absolute PDF-paden bevatten.")
+        if pdf.suffix.lower() != ".pdf" or not pdf.is_file():
+            raise ValueError(f"PDF-factuur ontbreekt: {pdf}")
+        if not rows["Bestand"].eq(str(pdf)).all():
+            raise ValueError("PDF-verwijzingen in de opgeslagen overzichten verschillen.")
+        if sum((amount(v) for v in rows["Totaal"]), amount(0)) != amount(invoice["Totaal"]):
+            raise ValueError("Opgeslagen factuurtotaal klopt niet.")
+        if invoice["Type"] == "club":
+            if not rows["Club"].eq(invoice["Club"]).all():
+                raise ValueError("Clubgegevens in de opgeslagen overzichten verschillen.")
+        elif len(rows) != 1 or int(rows.iloc[0]["Lidnummer"]) != int(invoice["Lidnummer"]):
+            raise ValueError("Lidgegevens in de opgeslagen overzichten verschillen.")
+        with pdf.open("rb") as handle:
+            if not len(PdfReader(handle).pages):
+                raise ValueError(f"PDF zonder pagina's: {pdf}")
+    # All address lookup is confined to the explicitly enabled mail branch.
+    messages = []
+    individual = groups["speler"]
+    if not individual.empty:
+        addresses = mailroutines.GetMailinglijst_Lidnummer(
+            individual[["Lidnummer"]], functies=functies)
+        data = individual.merge(addresses, on="Lidnummer", how="left", validate="one_to_one")
+        data["receiver"] = data["Email"]
+        data["attachment"] = data["Bestand"]
+        data["subject"] = data.apply(
+            lambda row: "Tornooiafrekening " + player_name(row) + " – " + row["Factuurnummer"], axis=1)
+        def individual_message(row):
+            text = default_items.get("Mailindividueel") or "Beste tafeltennisser,\n\nIn bijlage vind je je tornooiafrekening."
+            reason = row[column_reason_supplement]
+            replacements = {
+                "FACTUURNUMMER": row["Factuurnummer"], "SPELER": player_name(row),
+                "INSCHRIJVINGSGELDEN": money(row["Inschrijvingsgeld"]).removesuffix(" EUR"),
+                "REDENBOETE": "" if pd.isna(reason) else str(reason),
+                "BOETES": money(row[column_supplement]).removesuffix(" EUR"),
+                "TORNOOIEN": "" if pd.isna(row["Tornooi"]) else str(row["Tornooi"]),
+                "TOTAAL": money(row["Totaal"]).removesuffix(" EUR"),
+            }
+            for key, value in replacements.items():
+                text = text.replace(key, value)
+            return text
+        data["message"] = data.apply(individual_message, axis=1)
+        messages.append(data)
+    club_invoices = overview[overview["Type"] == "club"]
+    if not club_invoices.empty:
+        _, addresses = mailroutines.GetMailClubs(club_invoices["Club"].tolist(), functies=functies)
+        data = club_invoices.merge(addresses[["Email"]], left_on="Club",
+                                   right_index=True, how="left", validate="one_to_one")
+        data["receiver"] = data["Email"]
+        data["attachment"] = data["Bestand"]
+        data["subject"] = "Tornooiafrekening " + data["Club"] + " – " + data["Factuurnummer"]
+        data["message"] = default_items.get("MailClubs") or "Beste penningmeester en secretaris,\n\nIn bijlage vinden jullie de volledige tornooiafrekening."
+        messages.append(data)
+    for data in messages:
+        if data["receiver"].isna().any() or data["receiver"].str.strip().eq("").any():
+            raise ValueError("Mailadres ontbreekt; er zijn geen mails verstuurd.")
+    for data in messages:
+        mailroutines.send_emails(
+            data, smtp_server="mail.tafeltennisantwerpen.be",
+            smtp_port=587, test_mode=mail_test)
+    print(f"PDF-facturen ter verzending verwerkt: {len(overview)}.")
+    return overview
 
 
 def Inschrijving(lidnummer, tornooi, reeks=None, mail=True, dubbel=False, unregister=False, check=False):

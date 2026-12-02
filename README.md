@@ -281,6 +281,78 @@ LibreOffice.
 
 ---
 
+
+### `ttpy_afrekening_tornooien`
+
+Maakt één volledige PDF-factuur per club of individueel lid, met een lokale,
+bewerkbare Wordversie. Clubfacturen bevatten totalen per speler en alle
+deelnames en extra kosten. Individuele facturen gebruiken dezelfde vormgeving.
+Nummering: eerst aanwezige clubs in de volgorde van `clubs_direct`, daarna
+individuele leden op achternaam, voornaam en lidnummer, vanaf `startnummer_factuur`.
+
+Aanmaken en verzenden kunnen apart met dezelfde TOML en dezelfde `folder_out`:
+
+```toml
+# Stap 1: aanmaken en controleren
+maak_facturen = true
+send_mails = false
+```
+
+```toml
+# Stap 2: de eerder gemaakte PDF's verzenden
+maak_facturen = false
+send_mails = true
+```
+
+```bash
+ttpy_afrekening_tornooien --cfg afrekening_tornooien.toml
+```
+
+In stap 2 worden de opgeslagen PDF's en interne overzichten gelezen. Er is geen
+VTTL-download, herberekening, nieuwe factuurnummering of PDF-generatie.
+Ontbrekende/ongeldige PDF's of afwijkende overzichten blokkeren het verzenden.
+Alleen de PDF gaat in de mail en staat als document in `Facturenoverzicht.xlsx`.
+Excelbestanden zijn interne overzichten. De oorspronkelijke Wordversie blijft lokaal.
+Pas oude mailteksten aan: er is geen aparte Excelbijlage meer.
+Met beide tags op `true` worden facturen meteen gemaakt en verzonden; beide
+`false` doet niets. Zonder `maak_facturen` blijft de oude aanmaakroute actief.
+Zonder `send_mails = true` worden ook geen mailadressen opgehaald.
+`--no-mail` heeft altijd voorrang op TOML.
+
+Voor PDF-generatie is LibreOffice vereist (Linux, Windows of Windows vanuit WSL).
+Een eigen profiel voorkomt gebruik van een open LibreOffice-sessie. PDFs worden
+gecontroleerd voordat ze gepubliceerd worden of mails kunnen worden verstuurd.
+
+Bestaande Excel-afrekeningen kunnen als bron dienen, zonder download of opnieuw
+boetes toe te voegen. Gebruik tabblad `Saldo`, met `Totaal` of `Totaal (euro)`.
+Kies een aparte uitvoermap:
+
+```bash
+ttpy_afrekening_tornooien --cfg afrekening_tornooien.toml \
+  --input bestaande_afrekening/Afrekening_Tornooien_Totaal.xlsx \
+  --folder-out controle --voorbeeld --club A008 --lidnummer 524450 --no-mail
+```
+
+`--voorbeeld` markeert documenten en sluit mailen uit, ook bij `send_mails = true`.
+Ook later kunnen opgeslagen voorbeeldfacturen niet verzonden worden.
+De herhaalbare opties `--club` en `--lidnummer` mogen alleen bij voorbeelden.
+Selectie gebeurt na nummering van de volledige invoer, zodat voorbeeldnummers
+overeenkomen met een volledige uitvoering.
+Nummering wordt per aanmaakronde berekend; bewaar uitgestuurde afrekeningen
+en gebruik voor een nieuwe ronde een passende startwaarde.
+
+Het bestaande `LegeFactuur.docx` blijft bruikbaar. Voor een nieuw sjabloon:
+behoud hoofding/logo, afzender en voettekst en zet `FACTUURINHOUD` op een aparte
+regel waar de gegenereerde inhoud moet beginnen. Alles vóór die regel blijft
+behouden; de regel en de rest van de documentinhoud worden vervangen.
+Pagina-instellingen, logo en bestaande voettekst blijven behouden.
+Een optionele `[factuur]`-sectie bevat periode, bankgegevens, contactadressen
+en ondertekening; zie `configs/afrekening_tornooien.toml`.
+Relatieve configpaden blijven relatief aan de huidige werkmap. Opgeslagen
+PDF-verwijzingen zijn absoluut, zodat de verzendstap dezelfde bestanden gebruikt.
+
+---
+
 ## Module-overzicht
 
 | Module | Inhoud |
